@@ -1,6 +1,6 @@
 # PR Tracker — Complete DevOps Implementation Guide
 
-This document describes the end-to-end DevOps implementation for **PR Tracker**, integrating **Docker**, **GitHub Actions (CI/CD)**, **Terraform (IaC)**, **Ansible (Configuration Management)**, **AWS EC2**, and **Nagios (Monitoring)**.
+This document describes the end-to-end DevOps implementation for **PR Tracker**, running natively on **Ubuntu EC2** with **Node.js + PM2**, **Nginx**, **GitHub Actions (CI/CD)**, **Terraform (IaC)**, **Ansible (Configuration Management)**, and **Nagios4 (Monitoring)**.
 
 ---
 
@@ -14,28 +14,25 @@ flowchart TD
 
     subgraph CI_CD [2. Continuous Integration & Delivery]
         GITHUB -->|Triggers| GHA[GitHub Actions CI/CD Pipeline]
-        GHA -->|1. Validate| LINT[Lint & Compose Validate]
-        LINT -->|2. Build & Tag| DOCKER_BUILD[Build Microservice Images]
-        DOCKER_BUILD -->|Push Images| GHCR[GitHub Container Registry: ghcr.io]
+        GHA -->|1. Validate & Build| BUILD[ESLint + Vite Build + PM2 Config Check]
+        BUILD -->|2. Deploy over SSH| EC2[Ubuntu EC2 Host]
     end
 
     subgraph Infrastructure_as_Code [3. Infrastructure Provisioning]
         TF[Terraform] -->|Provisions| AWS[AWS Cloud]
-        AWS -->|Creates| VPC[VPC & Security Groups\n(Ports 22, 80, 5000, 8080)]
-        AWS -->|Launches| EC2[Ubuntu 22.04 LTS EC2 Host]
+        AWS -->|Creates| VPC[VPC & Security Groups\nPorts 22, 80, 5000, 8080]
+        AWS -->|Launches| EC2
     end
 
     subgraph Configuration_Management [4. Server Configuration]
         ANSIBLE[Ansible Playbook] -->|SSH Connection| EC2
-        ANSIBLE -->|Installs| DOCKER_ENGINE[Docker & Docker Compose]
-        ANSIBLE -->|Configures| NRPE[Nagios NRPE Agent]
-        ANSIBLE -->|Deploys Stack| APP_DEPLOY[docker compose up -d]
+        ANSIBLE -->|Installs| RUNTIME[Node.js 20, PM2, Nginx, Nagios4]
+        ANSIBLE -->|Deploys Stack| PM2_START[pm2 startOrReload ecosystem.config.cjs]
     end
 
-    subgraph Microservices_Runtime [5. Containerized Services]
-        GHCR -->|Pull Latest Images| EC2
-        EC2 --> CLIENT[React Client: Port 80]
-        EC2 --> ROUTER[Service Router Gateway: Port 5000]
+    subgraph Microservices_Runtime [5. Native Runtime Services]
+        NGINX[Nginx Reverse Proxy: Port 80] -->|Serves Static UI| CLIENT[React Client Bundle]
+        NGINX -->|/api/* Proxy| ROUTER[Service Router Gateway: Port 5000]
         ROUTER --> MAIN_BACKEND[Main Backend: Port 5002]
         ROUTER --> AI_AGENT[AI Agent: Port 5003]
         ROUTER --> MONGO_SVC[MongoDB Service: Port 5004]
@@ -43,9 +40,9 @@ flowchart TD
     end
 
     subgraph Monitoring_Alerts [6. Centralized Monitoring]
-        NAGIOS[Nagios Core: Port 8080]
+        NAGIOS[Nagios4 Core via Apache2: Port 8080]
         NAGIOS -->|Check Ping/CPU/Disk/Load| EC2
-        NAGIOS -->|Check HTTP 200| CLIENT
+        NAGIOS -->|Check HTTP 200| NGINX
         NAGIOS -->|Check /api/health| ROUTER
         NAGIOS -->|Alert on Failure| EMAIL[Email Notifications]
     end
@@ -59,12 +56,12 @@ flowchart TD
 pr_tracker/
 ├── .github/
 │   └── workflows/
-│       ├── deploy.yml             # Main CI/CD Pipeline (Validate -> Build -> Deploy)
+│       ├── deploy.yml             # Main CI/CD Pipeline (Validate & Build -> Deploy via SSH/PM2)
 │       └── terraform.yml          # On-demand AWS Infrastructure Provisioning
 ├── ansible/
 │   ├── ansible.cfg                # Ansible defaults & privilege escalation
 │   ├── inventory.ini.example      # EC2 target host connection definition
-│   └── playbook.yml               # Automated host bootstrapping & container deployment
+│   └── playbook.yml               # Automated host bootstrapping & native PM2/Nginx/Nagios setup
 ├── terraform/
 │   ├── provider.tf                # AWS provider definition
 │   ├── variables.tf               # Region, AMI, instance type, security group vars
@@ -77,8 +74,8 @@ pr_tracker/
 │       ├── services.cfg           # Service checks (Client 80, Gateway /api/health, CPU, Disk)
 │       ├── commands.cfg           # Custom check command definitions
 │       └── contacts.cfg           # Alerting contacts & email notifications
-├── docker-compose.yml             # Unified production multi-service stack + Nagios
-├── docker-compose.monitoring.yml  # Standalone Nagios monitoring compose configuration
+├── ecosystem.config.cjs           # Unified PM2 configuration for all 5 Node.js microservices
+├── setup-ec2.sh                   # Host bootstrap script (swap, Node.js, PM2, Nginx, Nagios4)
 └── DEVOPS_GUIDE.md                # This comprehensive execution manual
 ```
 
@@ -104,7 +101,7 @@ pr_tracker/
    - `public_ip`: EC2 Public IP
    - `ssh_command`: SSH command using your `.pem` key
    - `client_url`: Web interface URL (`http://<EC2_IP>`)
-   - `nagios_dashboard_url`: Monitoring UI (`http://<EC2_IP>:8080`)
+   - `nagios_dashboard_url`: Monitoring UI (`http://<EC2_IP>:8080/nagios4`)
 
 ---
 
@@ -120,7 +117,7 @@ pr_tracker/
    ```bash
    chmod 400 ../pr-tracker.pem
    ```
-4. Run the Ansible playbook to install Docker, configure security, and deploy PR Tracker:
+4. Run the Ansible playbook to install Node.js, PM2, Nginx, and Nagios4, and start PR Tracker:
    ```bash
    ansible-playbook -i inventory.ini playbook.yml
    ```
@@ -129,28 +126,26 @@ pr_tracker/
 
 ### Stage 3: CI/CD Automation with GitHub Actions
 
-The repository includes a 3-stage GitHub Actions pipeline configured in `.github/workflows/deploy.yml`:
+The repository includes a 2-stage GitHub Actions pipeline configured in `.github/workflows/deploy.yml`:
 
-1. **Stage 1 (Validate)**: Lints client code and validates `docker-compose.yml` syntax.
-2. **Stage 2 (Build & Push)**: Builds container images for all 6 microservices in parallel and pushes them to GitHub Container Registry (`ghcr.io/tanvi67/pr-tracker-*`).
-3. **Stage 3 (Deploy)**: Connects to the AWS EC2 instance over SSH, pulls the latest images, triggers rolling container recreation, and verifies the `/api/health` endpoint.
+1. **Stage 1 (`validate-and-build`)**: Lints client code, builds the Vite React production bundle, and validates `ecosystem.config.cjs`.
+2. **Stage 2 (`deploy-to-ec2`)**: Copies the application, built frontend, PM2 ecosystem file, and Nagios configs to the AWS EC2 instance over SSH, installs production dependencies, updates Nginx, reloads PM2 services, and verifies `/api/health`.
 
 #### GitHub Secrets Required:
 Configure the following in **GitHub Repository -> Settings -> Secrets and variables -> Actions**:
 - `EC2_HOST`: Public IP of your EC2 instance.
 - `EC2_USERNAME`: `ubuntu`
 - `EC2_PRIVATE_KEY`: Content of your `pr-tracker.pem` file.
-- `GHCR_PAT`: GitHub Personal Access Token with `read:packages` and `write:packages` scope (or use default `GITHUB_TOKEN`).
-- `VITE_SERVER_ENDPOINT`: `http://<EC2_HOST>:5000`
+- `VITE_SERVER_ENDPOINT`: `http://<EC2_HOST>`
 
 ---
 
-### Stage 4: Operational Monitoring with Nagios
+### Stage 4: Operational Monitoring with Nagios4
 
-Nagios Core runs containerized on port `8080` (or as host daemon via Ansible) and continuously monitors the application:
+Nagios4 runs natively on the EC2 host behind Apache2 on port `8080` and continuously monitors the application:
 
 1. **Access Nagios Web Dashboard**:
-   - URL: `http://<EC2_HOST>:8080`
+   - URL: `http://<EC2_HOST>:8080/nagios4`
    - Default Username: `nagiosadmin`
    - Default Password: `admin123`
 
@@ -168,9 +163,9 @@ Nagios Core runs containerized on port `8080` (or as host daemon via Ansible) an
    | **MongoDB Service** | Port 5004 TCP | Port open & listening | Checked every 5 mins |
 
 3. **Simulating a Failure & Testing Alerts**:
-   To test Nagios alert detection, stop a service on the EC2 host:
+   To test Nagios alert detection, stop a service on the EC2 host via PM2:
    ```bash
-   docker stop pr-tracker-service-router
+   pm2 stop pr-tracker-service-router
    ```
    Within 2 minutes, Nagios will flag `API Gateway Service Router Health` as **CRITICAL (Connection refused)** and send an alert notification.
 
@@ -178,9 +173,9 @@ Nagios Core runs containerized on port `8080` (or as host daemon via Ansible) an
 
 ## 4. Verification Checklist
 
-- [x] Multi-service container definitions in `docker-compose.yml`
-- [x] Docker image build & tag standardization with GHCR
+- [x] Native PM2 process definitions in `ecosystem.config.cjs`
+- [x] Nginx reverse proxy & static UI serving on port `80`
 - [x] AWS EC2 & Security Group provisioning via `terraform/`
-- [x] Host configuration & Docker installation via `ansible/`
+- [x] Native Node.js, PM2, Nginx, and Nagios4 setup via `ansible/`
 - [x] Automated CI/CD pipeline via `.github/workflows/deploy.yml`
-- [x] Nagios monitoring & health checks via `nagios/conf.d/`
+- [x] Nagios4 monitoring & health checks via `nagios/conf.d/`

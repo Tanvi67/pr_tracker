@@ -9,16 +9,12 @@ on:
       - main
   workflow_dispatch:
 
-env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: tanvi67/pr-tracker
-
 jobs:
   # ----------------------------------------------------------------------
-  # STAGE 1: Code Validation & Quality Checks
+  # STAGE 1: Code Validation & Client Build
   # ----------------------------------------------------------------------
-  validate:
-    name: Lint & Validate Codebase
+  validate-and-build:
+    name: Lint, Build Client & Validate Config
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -41,113 +37,51 @@ jobs:
           cd pr-tracker-client
           npm run lint --if-present
 
-      - name: Validate Client Production Build
+      - name: Build Client Production Bundle
+        env:
+          VITE_SERVER_ENDPOINT: ${{ secrets.VITE_SERVER_ENDPOINT || 'http://localhost' }}
         run: |
           cd pr-tracker-client
           npm run build
 
-      - name: Validate Docker Compose Configuration
-        run: |
-          docker compose config --quiet
+      - name: Validate PM2 Ecosystem Config
+        run: node -c ecosystem.config.cjs
+
+      - name: Upload built client artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-dist
+          path: pr-tracker-client/dist
 
   # ----------------------------------------------------------------------
-  # STAGE 2: Build & Push Multi-Service Docker Images
+  # STAGE 2: Continuous Deployment to AWS EC2 (Native Node.js + PM2 + Nginx)
   # ----------------------------------------------------------------------
-  build-and-push:
-    name: Build & Push Container Images
-    needs: validate
+  deploy-to-ec2:
+    name: Deploy Native Stack to AWS EC2
+    needs: validate-and-build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GitHub Container Registry (GHCR)
-        uses: docker/login-action@v3
+      - name: Download built client artifact
+        uses: actions/download-artifact@v4
         with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          name: client-dist
+          path: client-dist
 
-      # 1. PR Tracker Client
-      - name: Build and push Client
-        uses: docker/build-push-action@v5
-        with:
-          context: ./pr-tracker-client
-          push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-client:latest
-          build-args: |
-            VITE_SERVER_ENDPOINT=${{ secrets.VITE_SERVER_ENDPOINT || 'http://localhost:5000' }}
-
-      # 2. Service Router / API Gateway
-      - name: Build and push Service Router
-        uses: docker/build-push-action@v5
-        with:
-          context: ./pr-tracker-service-router
-          push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-service-router:latest
-
-      # 3. Main Backend Service
-      - name: Build and push Main Backend
-        uses: docker/build-push-action@v5
-        with:
-          context: ./pr-tracker-main-backend
-          push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-main-backend:latest
-
-      # 4. Auth & User Backend
-      - name: Build and push Backend
-        uses: docker/build-push-action@v5
-        with:
-          context: ./pr-tracker-backend
-          push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-backend:latest
-
-      # 5. AI Agent Microservice
-      - name: Build and push AI Agent
-        uses: docker/build-push-action@v5
-        with:
-          context: ./pr-tracker-ai-agent
-          push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-ai-agent:latest
-
-      # 6. MongoDB Service
-      - name: Build and push MongoDB Service
-        uses: docker/build-push-action@v5
-        with:
-          context: ./pr-tracker-mongodb
-          push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-mongodb:latest
-
-  # ----------------------------------------------------------------------
-  # STAGE 3: Continuous Deployment to AWS EC2
-  # ----------------------------------------------------------------------
-  deploy-to-ec2:
-    name: Deploy Stack to AWS EC2
-    needs: build-and-push
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository for deployment manifests
-        uses: actions/checkout@v4
-
-      - name: Copy deployment manifests to EC2
+      - name: Copy application and configs to EC2
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USERNAME || 'ubuntu' }}
           key: ${{ secrets.EC2_PRIVATE_KEY }}
-          source: "docker-compose.yml,docker-compose.monitoring.yml,nagios/"
+          source: "ecosystem.config.cjs,pr-tracker-service-router,pr-tracker-main-backend,pr-tracker-backend,pr-tracker-ai-agent,pr-tracker-mongodb,pr-tracker-client/nginx/nginx.conf,nagios/conf.d,client-dist"
           target: "/home/ubuntu/pr-tracker"
 
-      - name: Execute Remote Deployment via SSH
+      - name: Execute Native Deployment via SSH
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.EC2_HOST }}
@@ -155,20 +89,39 @@ jobs:
           key: ${{ secrets.EC2_PRIVATE_KEY }}
           script: |
             set -e
-            echo "🚀 Starting automated deployment on EC2 host..."
-            
-            mkdir -p /home/ubuntu/pr-tracker
+            echo "🚀 Starting automated native deployment on EC2 host..."
+
             cd /home/ubuntu/pr-tracker
-            
-            # Pull latest public images from GitHub Container Registry
-            echo "📦 Pulling latest container images..."
-            docker compose pull
-            
-            # Recreate containers with zero downtime
-            echo "🔄 Launching updated services..."
-            docker compose up -d --remove-orphans
-            
-            # Wait for gateway to boot and verify health with retry loop
+
+            # Install production dependencies for all backend microservices
+            for svc in pr-tracker-service-router pr-tracker-main-backend pr-tracker-backend pr-tracker-ai-agent pr-tracker-mongodb; do
+              echo "📦 Installing dependencies for $svc..."
+              (cd "$svc" && npm ci --omit=dev)
+            done
+
+            # Publish static frontend bundle to Nginx web root
+            echo "🌐 Updating Nginx web root..."
+            sudo mkdir -p /var/www/pr-tracker
+            sudo rm -rf /var/www/pr-tracker/*
+            sudo cp -r client-dist/* /var/www/pr-tracker/
+            sudo chmod -R a+rX /var/www/pr-tracker
+            sudo cp pr-tracker-client/nginx/nginx.conf /etc/nginx/sites-available/pr-tracker
+            sudo nginx -t
+            sudo systemctl reload nginx
+
+            # Reload PM2 microservices
+            echo "🔄 Reloading PM2 services..."
+            pm2 startOrReload ecosystem.config.cjs --update-env
+            pm2 save
+
+            # Sync Nagios configuration and reload Nagios4 if installed
+            if [ -d /etc/nagios4/conf.d ]; then
+              sudo cp nagios/conf.d/*.cfg /etc/nagios4/conf.d/
+              sudo nagios4 -v /etc/nagios4/nagios.cfg
+              sudo systemctl reload nagios4
+            fi
+
+            # Verify API Gateway health endpoint
             echo "⏳ Verifying application health endpoint..."
             for i in {1..12}; do
               if curl -s -f http://localhost:5000/api/health > /dev/null; then
@@ -176,10 +129,9 @@ jobs:
                 break
               fi
               echo "Waiting for API Gateway to become ready... ($i/12)"
-              sleep 4
+              sleep 3
             done
-            
-            # Final check to print the output
+
             curl -f http://localhost:5000/api/health
             echo ""
-            echo "🎉 Deployment completed successfully!"
+            echo "🎉 Native deployment completed successfully!"

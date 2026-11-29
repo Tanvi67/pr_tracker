@@ -1,11 +1,17 @@
 ---
-- name: Provision and Deploy PR Tracker Stack on AWS EC2
+- name: Provision and Deploy PR Tracker Stack Natively on AWS EC2
   hosts: pr_tracker_hosts
   become: true
   vars:
     app_dir: "/home/ubuntu/pr-tracker"
+    web_root: "/var/www/pr-tracker"
     deploy_user: "ubuntu"
-    ghcr_registry: "ghcr.io"
+    services:
+      - pr-tracker-service-router
+      - pr-tracker-main-backend
+      - pr-tracker-backend
+      - pr-tracker-ai-agent
+      - pr-tracker-mongodb
 
   tasks:
     - name: Wait for system to be reachable via SSH
@@ -17,137 +23,164 @@
         update_cache: yes
         cache_valid_time: 3600
 
-    - name: Install system dependencies and monitoring tools
+    - name: Install system dependencies, Nginx, and Nagios4
       ansible.builtin.apt:
         name:
-          - apt-transport-https
           - ca-certificates
           - curl
           - gnupg
-          - lsb-release
           - git
           - htop
           - ufw
           - net-tools
-          - nagios-plugins
-          - nagios-nrpe-server
+          - nginx
+          - nagios4
+          - monitoring-plugins
+          - apache2-utils
         state: present
 
     # -------------------------------------------------------------
-    # Docker Engine & Docker Compose Installation
+    # Node.js 20.x & PM2 Installation
     # -------------------------------------------------------------
-    - name: Create keyrings directory for apt
-      ansible.builtin.file:
-        path: /etc/apt/keyrings
-        state: directory
-        mode: '0755'
+    - name: Add NodeSource Node.js 20.x repository
+      ansible.builtin.shell: curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+      args:
+        creates: /etc/apt/sources.list.d/nodesource.list
 
-    - name: Download Docker official GPG key
-      ansible.builtin.get_url:
-        url: https://download.docker.com/linux/ubuntu/gpg
-        dest: /etc/apt/keyrings/docker.asc
-        mode: '0644'
-
-    - name: Add Docker official repository to apt sources
-      ansible.builtin.apt_repository:
-        repo: "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable"
-        state: present
-        filename: docker
-
-    - name: Install Docker packages
+    - name: Install Node.js
       ansible.builtin.apt:
-        name:
-          - docker-ce
-          - docker-ce-cli
-          - containerd.io
-          - docker-buildx-plugin
-          - docker-compose-plugin
+        name: nodejs
         state: present
         update_cache: yes
 
-    - name: Ensure Docker daemon is running and enabled
-      ansible.builtin.service:
-        name: docker
-        state: started
-        enabled: yes
-
-    - name: Add ubuntu user to docker group
-      ansible.builtin.user:
-        name: "{{ deploy_user }}"
-        groups: docker
-        append: yes
+    - name: Install PM2 globally
+      ansible.builtin.command: npm install -g pm2
+      args:
+        creates: /usr/bin/pm2
 
     # -------------------------------------------------------------
-    # Application Directory and Files Setup
+    # Application Directory, Code & Dependencies Setup
     # -------------------------------------------------------------
-    - name: Ensure deployment directory exists
+    - name: Ensure deployment and web root directories exist
       ansible.builtin.file:
-        path: "{{ app_dir }}"
+        path: "{{ item }}"
         state: directory
         owner: "{{ deploy_user }}"
         group: "{{ deploy_user }}"
         mode: '0755'
+      loop:
+        - "{{ app_dir }}"
+        - "{{ web_root }}"
 
-    - name: Copy docker-compose.yml to EC2 host
+    - name: Copy ecosystem.config.cjs and .env to EC2 host
       ansible.builtin.copy:
-        src: ../docker-compose.yml
-        dest: "{{ app_dir }}/docker-compose.yml"
+        src: "{{ item.src }}"
+        dest: "{{ app_dir }}/{{ item.dest }}"
         owner: "{{ deploy_user }}"
         group: "{{ deploy_user }}"
-        mode: '0644'
-
-    - name: Copy .env to EC2 host if present
-      ansible.builtin.copy:
-        src: ../.env
-        dest: "{{ app_dir }}/.env"
-        owner: "{{ deploy_user }}"
-        group: "{{ deploy_user }}"
-        mode: '0600'
+        mode: "{{ item.mode }}"
+      loop:
+        - { src: "../ecosystem.config.cjs", dest: "ecosystem.config.cjs", mode: "0644" }
+        - { src: "../.env", dest: ".env", mode: "0600" }
       ignore_errors: true
 
-    - name: Copy Nagios configuration directory
+    - name: Sync backend microservice directories
       ansible.builtin.copy:
-        src: ../nagios
+        src: "../{{ item }}"
         dest: "{{ app_dir }}/"
         owner: "{{ deploy_user }}"
         group: "{{ deploy_user }}"
-        mode: '0755'
-      ignore_errors: true
+      loop: "{{ services }}"
 
-    # -------------------------------------------------------------
-    # Container Pull and Deployment
-    # -------------------------------------------------------------
-    - name: Pull latest application container images
+    - name: Install production dependencies for backend services
       ansible.builtin.command:
-        cmd: docker compose pull
-        chdir: "{{ app_dir }}"
+        cmd: npm ci --omit=dev
+        chdir: "{{ app_dir }}/{{ item }}"
       become_user: "{{ deploy_user }}"
-      register: pull_result
-      ignore_errors: true
+      loop: "{{ services }}"
 
-    - name: Launch PR Tracker multi-service stack with Docker Compose
-      ansible.builtin.command:
-        cmd: docker compose up -d --remove-orphans
-        chdir: "{{ app_dir }}"
+    - name: Sync React client source
+      ansible.builtin.copy:
+        src: "../pr-tracker-client"
+        dest: "{{ app_dir }}/"
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+
+    - name: Build React client and publish to Nginx web root
+      ansible.builtin.shell: |
+        cd {{ app_dir }}/pr-tracker-client
+        npm ci
+        npm run build
+        rm -rf {{ web_root }}/*
+        cp -r dist/* {{ web_root }}/
       become_user: "{{ deploy_user }}"
-
-    - name: Verify running containers
-      ansible.builtin.command:
-        cmd: docker compose ps
-        chdir: "{{ app_dir }}"
-      become_user: "{{ deploy_user }}"
-      register: compose_ps_output
-
-    - name: Display running containers output
-      ansible.builtin.debug:
-        var: compose_ps_output.stdout_lines
 
     # -------------------------------------------------------------
-    # Nagios NRPE Host Monitoring Configuration
+    # Nginx Reverse Proxy Configuration (Port 80)
     # -------------------------------------------------------------
-    - name: Enable and restart Nagios NRPE server
+    - name: Configure Nginx site for PR Tracker
+      ansible.builtin.copy:
+        src: ../pr-tracker-client/nginx/nginx.conf
+        dest: /etc/nginx/sites-available/pr-tracker
+        mode: '0644'
+
+    - name: Enable PR Tracker Nginx site and remove default
+      ansible.builtin.file:
+        src: /etc/nginx/sites-available/pr-tracker
+        dest: /etc/nginx/sites-enabled/pr-tracker
+        state: link
+
+    - name: Remove default Nginx site
+      ansible.builtin.file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+
+    - name: Restart and enable Nginx
       ansible.builtin.service:
-        name: nagios-nrpe-server
+        name: nginx
         state: restarted
         enabled: yes
-      ignore_errors: true
+
+    # -------------------------------------------------------------
+    # PM2 Process Startup
+    # -------------------------------------------------------------
+    - name: Start or reload PR Tracker microservices with PM2
+      ansible.builtin.command:
+        cmd: pm2 startOrReload ecosystem.config.cjs --update-env
+        chdir: "{{ app_dir }}"
+      become_user: "{{ deploy_user }}"
+
+    - name: Save PM2 process list
+      ansible.builtin.command:
+        cmd: pm2 save
+      become_user: "{{ deploy_user }}"
+
+    # -------------------------------------------------------------
+    # Nagios4 Native Monitoring Configuration (Port 8080)
+    # -------------------------------------------------------------
+    - name: Configure Apache2 to listen on port 8080 for Nagios4
+      ansible.builtin.replace:
+        path: /etc/apache2/ports.conf
+        regexp: '^Listen 80$'
+        replace: 'Listen 8080'
+
+    - name: Update Nagios4 Apache virtual host to port 8080
+      ansible.builtin.replace:
+        path: /etc/apache2/sites-available/000-default.conf
+        regexp: '<VirtualHost \*:80>'
+        replace: '<VirtualHost *:8080>'
+
+    - name: Copy Nagios configuration files
+      ansible.builtin.copy:
+        src: ../nagios/conf.d/
+        dest: /etc/nagios4/conf.d/
+        mode: '0644'
+
+    - name: Enable Nagios4 authentication and Apache2 CGI on port 8080
+      ansible.builtin.shell: |
+        a2enmod cgi rewrite
+        htpasswd -bc /etc/nagios4/htpasswd.users nagiosadmin admin123
+        sed -i 's/^use_authentication=0/use_authentication=1/' /etc/nagios4/cgi.cfg
+        sed -i 's/Require ip.*/AuthType Basic\n    AuthName "Nagios4"\n    AuthUserFile \/etc\/nagios4\/htpasswd.users\n    Require valid-user/' /etc/nagios4/apache2.conf
+        systemctl enable apache2 nagios4
+        systemctl restart nagios4 apache2

@@ -71,7 +71,7 @@ resource "aws_security_group" "pr_tracker_sg" {
     cidr_blocks = ["0.0.0.0/0"]
   }
 
-  # Outbound rule to allow downloading packages, docker images, and updates
+  # Outbound rule to allow downloading packages and updates
   egress {
     description = "Allow all outbound traffic"
     from_port   = 0
