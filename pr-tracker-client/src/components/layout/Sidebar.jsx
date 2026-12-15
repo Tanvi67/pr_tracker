@@ -14,8 +14,7 @@ import {
 
 import { useRepo } from "../../context/RepoContext";
 import axios from "axios";
-
-const serverEndpoint = import.meta.env.VITE_SERVER_ENDPOINT;
+import { serverEndpoint } from "../../utils/serverEndpoint";
 
 export function Sidebar({ user }) {
   const [collapsed, setCollapsed] = useState(false);

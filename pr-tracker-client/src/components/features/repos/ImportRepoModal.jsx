@@ -2,8 +2,7 @@ import { useEffect, useState, useRef } from "react";
 import axios from "axios";
 import { Github, X, CheckCircle2, Loader2 } from "lucide-react";
 import { useRepo } from "../../../context/RepoContext";
-
-const serverEndpoint = import.meta.env.VITE_SERVER_ENDPOINT;
+import { serverEndpoint } from "../../../utils/serverEndpoint";
 
 /* ============================================================
    ImportRepoModal

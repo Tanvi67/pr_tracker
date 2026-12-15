@@ -3,8 +3,7 @@ import axios from "axios";
 import { Github } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useRepo } from "../../context/RepoContext";
-
-const serverEndpoint = import.meta.env.VITE_SERVER_ENDPOINT;
+import { serverEndpoint } from "../../utils/serverEndpoint";
 
 export default function ImportReposPage() {
   const navigate = useNavigate();

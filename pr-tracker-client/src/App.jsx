@@ -12,8 +12,7 @@ import axios from "axios";
 import { useState, useEffect, useCallback } from "react";
 import { timeAgo } from "./utils/timeAgo";
 import { RepoProvider, useRepo } from "./context/RepoContext";
-
-const serverEndpoint = import.meta.env.VITE_SERVER_ENDPOINT;
+import { serverEndpoint } from "./utils/serverEndpoint";
 
 /* =========================
    Inner App (inside provider)

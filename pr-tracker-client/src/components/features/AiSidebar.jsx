@@ -4,8 +4,7 @@ import { X, Send, Sparkles, Loader2 } from "lucide-react";
 import { useRepo } from "../../context/RepoContext";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-
-const serverEndpoint = import.meta.env.VITE_SERVER_ENDPOINT;
+import { serverEndpoint } from "../../utils/serverEndpoint";
 
 export default function AiSidebar({ open, onClose }) {
   const [messages, setMessages] = useState([

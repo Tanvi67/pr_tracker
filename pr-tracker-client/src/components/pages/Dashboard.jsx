@@ -5,8 +5,7 @@ import PROverview from "../features/dashboard/components/PROverview";
 import RecentPRs from "../features/dashboard/components/RecentPRs";
 import ImportReposPage from "./ImportRepos";
 import { useRepo } from "../../context/RepoContext";
-
-const serverEndpoint = import.meta.env.VITE_SERVER_ENDPOINT;
+import { serverEndpoint } from "../../utils/serverEndpoint";
 
 function deriveStatus(pr) {
   if (pr.merged_at) return "Merged";

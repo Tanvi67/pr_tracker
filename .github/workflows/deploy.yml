@@ -39,7 +39,7 @@ jobs:
 
       - name: Build Client Production Bundle
         env:
-          VITE_SERVER_ENDPOINT: ${{ secrets.VITE_SERVER_ENDPOINT || 'http://localhost' }}
+          VITE_SERVER_ENDPOINT: ${{ secrets.VITE_SERVER_ENDPOINT || '' }}
         run: |
           cd pr-tracker-client
           npm run build

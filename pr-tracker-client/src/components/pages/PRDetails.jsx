@@ -17,8 +17,7 @@ import {
 import { useRepo } from "../../context/RepoContext";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-
-const serverEndpoint = import.meta.env.VITE_SERVER_ENDPOINT;
+import { serverEndpoint } from "../../utils/serverEndpoint";
 
 /* =========================
    PR DETAILS PAGE

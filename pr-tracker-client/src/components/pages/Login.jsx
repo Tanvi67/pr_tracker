@@ -1,7 +1,6 @@
 import { Github, ShieldCheck, GitPullRequest } from "lucide-react";
 import { useState } from "react";
-
-const serverEndpoint = import.meta.env.VITE_SERVER_ENDPOINT;
+import { serverEndpoint } from "../../utils/serverEndpoint";
 
 export default function LoginPage() {
   const [loading, setLoading] = useState(false);

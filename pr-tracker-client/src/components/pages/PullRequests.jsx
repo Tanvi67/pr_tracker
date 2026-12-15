@@ -4,8 +4,7 @@ import { RefreshCw, ChevronLeft, ChevronRight } from "lucide-react";
 import PRControls from "../features/PRs/components/PRControls";
 import PRList from "../features/PRs/components/PRList";
 import { useRepo } from "../../context/RepoContext";
-
-const serverEndpoint = import.meta.env.VITE_SERVER_ENDPOINT;
+import { serverEndpoint } from "../../utils/serverEndpoint";
 
 const PER_PAGE_OPTIONS = [10, 20, 50];
 
