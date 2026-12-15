@@ -2,7 +2,7 @@
 
 > A cloud-hosted, microservices-based platform for GitHub pull request management, integrating AI capabilities with automated infrastructure provisioning, continuous deployment, configuration management and centralized monitoring.
 
-[![Live Project Demo](https://img.shields.io/badge/🚀_LIVE_PROJECT-Launch_Application-2EA44F?style=for-the-badge)](http://13.233.158.150)
+[![Live Project Demo](https://img.shields.io/badge/🚀_LIVE_PROJECT-Launch_Application-2EA44F?style=for-the-badge)](http://13.233.158.150/)
 
 [![Nagios Dashboard](https://img.shields.io/badge/📊_LIVE_MONITORING-Nagios_Dashboard-FF6600?style=for-the-badge)](http://13.233.158.150/nagios4/)
 
@@ -14,7 +14,9 @@
 
 | Resource | Access Link |
 |---|---|
-| 🚀 Live Project Demo | [Launch PR Tracker](http://13.233.158.150) |
+| 🚀 Live Project Demo | [Launch PR Tracker](http://13.233.158.150/) |
+| 🔐 Application Login | [Open Login Page](http://13.233.158.150/login) |
+| 🩺 API Health Check | [Verify API Health](http://13.233.158.150/api/health) |
 | 📊 Live Monitoring Dashboard | [Open Nagios Dashboard](http://13.233.158.150/nagios4/) |
 | ⚙️ CI/CD Pipeline | [View GitHub Actions](https://github.com/Tanvi67/pr_tracker/actions) |
 | 📖 Implementation Guide | [Complete DevOps Guide](./DEVOPS_GUIDE.md) |
@@ -472,7 +474,7 @@ Configure the following deployment secrets:
 | EC2_HOST | EC2 public IP address |
 | EC2_USERNAME | EC2 SSH username |
 | EC2_PRIVATE_KEY | Private SSH key |
-| VITE_SERVER_ENDPOINT | Application server endpoint |
+| VITE_SERVER_ENDPOINT | Application server endpoint (optional; defaults to current browser origin on non-local hosts, or set to `http://13.233.158.150`) |
 
 ### Step 6: Deploy the Application
 
@@ -512,9 +514,7 @@ For detailed execution instructions, refer to the [Complete DevOps Implementatio
 
 **API Health Endpoint:**
 
-```text
-http://13.233.158.150/api/health
-```
+[http://13.233.158.150/api/health](http://13.233.158.150/api/health)
 
 ---
 
@@ -617,7 +617,7 @@ B.Tech — Computer Science and Engineering
 
 ### ⭐ Explore the Project
 
-[![Launch Application](https://img.shields.io/badge/🚀_EXPLORE_NOW-Live_Application-2EA44F?style=for-the-badge)](http://13.233.158.150)
+[![Launch Application](https://img.shields.io/badge/🚀_EXPLORE_NOW-Live_Application-2EA44F?style=for-the-badge)](http://13.233.158.150/)
 
 [![View Monitoring](https://img.shields.io/badge/📊_EXPLORE_NOW-Live_Nagios_Dashboard-FF6600?style=for-the-badge)](http://13.233.158.150/nagios4/)
 
